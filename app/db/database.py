@@ -23,6 +23,12 @@ CREATE TABLE IF NOT EXISTS search_cache (
     data       TEXT NOT NULL,
     fetched_at REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS eval_cache (
+    cache_key  TEXT PRIMARY KEY,
+    data       TEXT NOT NULL,
+    fetched_at REAL NOT NULL
+);
 """
 
 

@@ -8,6 +8,15 @@ from app.db.database import get_connection
 
 CACHE_TTL_SECONDS = 24 * 60 * 60  # 24 hours
 
+_KEY_COL_MAP = {
+    "search_cache": "query_key",
+    "eval_cache": "cache_key",
+}
+
+
+def _key_column(table: str) -> str:
+    return _KEY_COL_MAP.get(table, "game_id")
+
 
 def _is_fresh(fetched_at: float) -> bool:
     return (time.time() - fetched_at) < CACHE_TTL_SECONDS
@@ -15,7 +24,7 @@ def _is_fresh(fetched_at: float) -> bool:
 
 def get_cached(table: str, key: str) -> Any | None:
     """从指定缓存表中读取未过期的数据，过期或不存在返回 None。"""
-    key_col = "game_id" if table != "search_cache" else "query_key"
+    key_col = _key_column(table)
     conn = get_connection()
     try:
         row = conn.execute(
@@ -35,7 +44,7 @@ def get_cached(table: str, key: str) -> Any | None:
 
 def set_cached(table: str, key: str, data: Any) -> None:
     """写入或更新缓存条目。"""
-    key_col = "game_id" if table != "search_cache" else "query_key"
+    key_col = _key_column(table)
     conn = get_connection()
     try:
         conn.execute(
