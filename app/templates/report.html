@@ -200,26 +200,61 @@ function renderNotSuitable(items) {
 async function loadReport() {
   const params = new URLSearchParams(window.location.search);
   const gameId = params.get('game_id');
+  const historyId = params.get('history_id');
+
+  if (historyId) {
+    try {
+      const res = await fetch('/api/history/' + encodeURIComponent(historyId), { headers: { Accept: 'application/json' } });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `HTTP ${res.status}`);
+      }
+      const item = await res.json();
+
+      if (item && item.result_data) {
+        renderReport(item.result_data);
+        return;
+      }
+
+      const qp = item && item.query_params && typeof item.query_params === 'object' ? item.query_params : null;
+      const gid = qp && typeof qp.game_id === 'string' ? qp.game_id : null;
+      if (!gid) {
+        showError('历史记录缺少 game_id，无法加载报告');
+        return;
+      }
+      await analyzeAndRender(gid, { skipHistory: true });
+      return;
+    } catch (e) {
+      showError(e && e.message ? e.message : '加载历史报告失败');
+      return;
+    }
+  }
+
   if (!gameId) {
     showError('缺少 game_id 参数');
     return;
   }
 
   try {
-    const res = await fetch('/api/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ game_id: gameId })
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `HTTP ${res.status}`);
-    }
-    const data = await res.json();
-    renderReport(data);
+    await analyzeAndRender(gameId, { skipHistory: false });
   } catch (e) {
     showError(e.message);
   }
+}
+
+async function analyzeAndRender(gameId, opts) {
+  const skip = Boolean(opts && opts.skipHistory);
+  const res = await fetch('/api/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(skip ? { 'X-Skip-History': '1' } : {}) },
+    body: JSON.stringify({ game_id: gameId })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  renderReport(data);
 }
 
 function showError(msg) {
