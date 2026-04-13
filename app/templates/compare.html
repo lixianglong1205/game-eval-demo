@@ -1,7 +1,306 @@
 {% extends "base.html" %}
-{% block title %}对比报告 - 游戏评测系统 Demo{% endblock %}
+{% block title %}对比报告 - 游戏评测系统{% endblock %}
+
 {% block content %}
-  <h1>对比报告</h1>
-  <p>占位页面。</p>
+<!-- 加载状态 -->
+<div id="loading-state" class="flex flex-col items-center justify-center py-24">
+  <div class="w-12 h-12 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4"></div>
+  <p class="text-gray-500 text-sm">正在分析多款游戏，请稍候…</p>
+  <p class="text-gray-400 text-xs mt-1">分析时间与游戏数量成正比，可能需要 1-3 分钟</p>
+</div>
+
+<!-- 错误状态 -->
+<div id="error-state" class="hidden text-center py-24">
+  <div class="text-5xl mb-4">😵</div>
+  <p class="text-lg font-semibold text-gray-700 mb-2">对比分析失败</p>
+  <p id="error-msg" class="text-sm text-gray-500 mb-4"></p>
+  <a href="/" class="inline-block bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2 rounded-lg text-sm transition-colors">返回首页</a>
+</div>
+
+<!-- 报告内容 -->
+<div id="report-content" class="hidden space-y-8">
+
+  <!-- 对比摘要 -->
+  <div class="bg-gradient-to-r from-indigo-500 to-purple-600 rounded-xl p-6 text-white shadow-lg">
+    <h1 class="text-xl font-bold mb-2" id="compare-title">游戏对比报告</h1>
+    <p id="compare-summary" class="text-sm text-indigo-100"></p>
+  </div>
+
+  <!-- 排名 + 柱状图 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+    <h2 class="text-base font-semibold text-gray-700 mb-4">🏆 趣味评分排名</h2>
+    <div id="ranking-chart" class="w-full" style="height: 320px;"></div>
+  </div>
+
+  <!-- 维度雷达对比 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+    <h2 class="text-base font-semibold text-gray-700 mb-4">📊 五维对比雷达图</h2>
+    <div id="radar-chart" class="w-full" style="height: 400px;"></div>
+  </div>
+
+  <!-- 评分明细表 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 overflow-x-auto">
+    <h2 class="text-base font-semibold text-gray-700 mb-4">📋 详细评分</h2>
+    <table class="w-full text-sm">
+      <thead id="score-table-head"></thead>
+      <tbody id="score-table-body"></tbody>
+    </table>
+  </div>
+
+  <!-- 玩家画像对比 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+    <h2 class="text-base font-semibold text-gray-700 mb-4">👥 玩家画像对比</h2>
+    <div id="persona-matrix" class="space-y-6"></div>
+  </div>
+
+  <!-- 单游戏亮点/槽点 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+    <h2 class="text-base font-semibold text-gray-700 mb-4">💬 各游戏亮点与槽点</h2>
+    <div id="highlights-grid" class="space-y-4"></div>
+  </div>
+
+  <!-- 返回首页 -->
+  <div class="text-center pt-2">
+    <a href="/" class="text-sm text-indigo-600 hover:text-indigo-700 transition-colors">← 返回首页</a>
+  </div>
+</div>
 {% endblock %}
 
+{% block scripts %}
+<script>
+const DIM_LABELS = {
+  store_rating: '商店评分',
+  download_heat: '下载热度',
+  review_sentiment: '评论情感',
+  update_activity: '运营活跃',
+  gameplay_depth: '玩法深度'
+};
+const DIM_KEYS = Object.keys(DIM_LABELS);
+const COLORS = ['#6366F1', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#14B8A6', '#F97316', '#06B6D4', '#84CC16'];
+
+function scoreColor(s) {
+  if (s >= 80) return 'text-emerald-600';
+  if (s >= 60) return 'text-indigo-600';
+  if (s >= 40) return 'text-amber-600';
+  return 'text-red-600';
+}
+
+function renderRankingChart(ranking) {
+  const chart = echarts.init(document.getElementById('ranking-chart'));
+  const sorted = [...ranking].sort((a, b) => a.fun_score - b.fun_score);
+  chart.setOption({
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    grid: { left: 120, right: 40, top: 10, bottom: 30 },
+    xAxis: { type: 'value', max: 100, axisLabel: { fontSize: 12 } },
+    yAxis: {
+      type: 'category',
+      data: sorted.map(r => r.game_title),
+      axisLabel: { fontSize: 12, width: 100, overflow: 'truncate' }
+    },
+    series: [{
+      type: 'bar',
+      data: sorted.map((r, i) => ({
+        value: r.fun_score,
+        itemStyle: { color: COLORS[i % COLORS.length], borderRadius: [0, 4, 4, 0] }
+      })),
+      barWidth: 24,
+      label: {
+        show: true,
+        position: 'right',
+        fontSize: 13,
+        fontWeight: 'bold',
+        formatter: '{c}分'
+      }
+    }]
+  });
+  window.addEventListener('resize', () => chart.resize());
+}
+
+function renderRadarChart(dimensions) {
+  const chart = echarts.init(document.getElementById('radar-chart'));
+  chart.setOption({
+    tooltip: {},
+    legend: {
+      data: dimensions.map(d => d.game_title),
+      bottom: 0,
+      textStyle: { fontSize: 12 }
+    },
+    radar: {
+      indicator: DIM_KEYS.map(k => ({ name: DIM_LABELS[k], max: 100 })),
+      shape: 'circle',
+      radius: '60%',
+      splitArea: { areaStyle: { color: ['#fff', '#F9FAFB'] } },
+      axisName: { color: '#6B7280', fontSize: 12 }
+    },
+    series: [{
+      type: 'radar',
+      data: dimensions.map((d, i) => ({
+        name: d.game_title,
+        value: DIM_KEYS.map(k => d.dimensions[k] || 0),
+        areaStyle: { color: COLORS[i % COLORS.length] + '22' },
+        lineStyle: { color: COLORS[i % COLORS.length], width: 2 },
+        itemStyle: { color: COLORS[i % COLORS.length] },
+        symbol: 'circle',
+        symbolSize: 5
+      }))
+    }]
+  });
+  window.addEventListener('resize', () => chart.resize());
+}
+
+function renderScoreTable(ranking, dimensions) {
+  const head = document.getElementById('score-table-head');
+  const body = document.getElementById('score-table-body');
+
+  head.innerHTML = `<tr class="border-b border-gray-200">
+    <th class="text-left py-2 pr-4 text-gray-500 font-medium">游戏</th>
+    <th class="text-center py-2 px-2 text-gray-500 font-medium">总分</th>
+    ${DIM_KEYS.map(k => `<th class="text-center py-2 px-2 text-gray-500 font-medium">${DIM_LABELS[k]}</th>`).join('')}
+  </tr>`;
+
+  const dimMap = {};
+  dimensions.forEach(d => { dimMap[d.game_id] = d.dimensions; });
+
+  body.innerHTML = ranking.map(r => {
+    const dims = dimMap[r.game_id] || {};
+    return `<tr class="border-b border-gray-100 hover:bg-gray-50">
+      <td class="py-2.5 pr-4 font-medium text-gray-800">${r.game_title}</td>
+      <td class="text-center py-2.5 px-2 font-bold ${scoreColor(r.fun_score)}">${r.fun_score}</td>
+      ${DIM_KEYS.map(k => `<td class="text-center py-2.5 px-2 text-gray-600">${dims[k] ?? '-'}</td>`).join('')}
+    </tr>`;
+  }).join('');
+}
+
+function renderPersonaMatrix(personas) {
+  const container = document.getElementById('persona-matrix');
+  container.innerHTML = personas.map((game, gi) => `
+    <div class="border border-gray-100 rounded-lg p-4">
+      <h3 class="font-semibold text-gray-800 mb-1">${game.game_title}</h3>
+      <p class="text-xs text-gray-500 mb-3">${game.primary_audience || ''}</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        ${(game.personas || []).map((p, pi) => {
+          const c = ['indigo', 'emerald', 'amber', 'rose'][pi % 4];
+          const ratio = p.estimated_ratio != null ? (p.estimated_ratio * 100).toFixed(0) + '%' : '';
+          return `
+            <div class="bg-${c}-50/50 border border-${c}-200 rounded-lg p-3">
+              <div class="flex items-center justify-between mb-1">
+                <span class="font-medium text-sm text-${c}-700">${p.label}</span>
+                ${ratio ? `<span class="text-xs bg-${c}-100 text-${c}-700 px-1.5 py-0.5 rounded">${ratio}</span>` : ''}
+              </div>
+              <p class="text-xs text-gray-600">${p.description}</p>
+              <div class="flex gap-2 mt-1.5 text-xs text-gray-500">
+                ${p.age_range ? `<span>🎂 ${p.age_range}</span>` : ''}
+                ${p.play_motivation ? `<span>🎮 ${p.play_motivation}</span>` : ''}
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
+      ${game.not_suitable_for && game.not_suitable_for.length ? `
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          <span class="text-xs text-gray-500">🚫 不适合:</span>
+          ${game.not_suitable_for.map(t => `<span class="bg-red-50 text-red-600 px-2 py-0.5 rounded text-xs">${t}</span>`).join('')}
+        </div>` : ''}
+    </div>
+  `).join('');
+}
+
+function renderHighlightsGrid(games) {
+  const container = document.getElementById('highlights-grid');
+  container.innerHTML = games.map(g => `
+    <div class="border border-gray-100 rounded-lg p-4">
+      <h3 class="font-semibold text-gray-800 mb-3">${g.game.title || g.game.game_id}</h3>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <p class="text-xs font-medium text-gray-500 mb-2">✨ 亮点</p>
+          <ul class="space-y-1">
+            ${(g.fun.highlights || []).map(h => `<li class="text-xs text-gray-700 flex gap-1.5"><span class="text-emerald-500">•</span>${h}</li>`).join('')}
+          </ul>
+        </div>
+        <div>
+          <p class="text-xs font-medium text-gray-500 mb-2">⚠️ 槽点</p>
+          <ul class="space-y-1">
+            ${(g.fun.pain_points || []).map(p => `<li class="text-xs text-gray-700 flex gap-1.5"><span class="text-red-500">•</span>${p}</li>`).join('')}
+          </ul>
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function showError(msg) {
+  document.getElementById('loading-state').classList.add('hidden');
+  document.getElementById('error-state').classList.remove('hidden');
+  document.getElementById('error-msg').textContent = msg;
+}
+
+function renderAll(data) {
+  document.getElementById('loading-state').classList.add('hidden');
+  document.getElementById('report-content').classList.remove('hidden');
+
+  const compare = data.compare;
+  const ranking = data.ranking;
+  const dimensions = data.dimensions;
+  const personas = data.personas;
+
+  document.getElementById('compare-summary').textContent = compare.summary || '';
+  if (data.search_query) {
+    document.getElementById('compare-title').textContent = `「${data.search_query}」类游戏对比报告`;
+  }
+
+  renderRankingChart(ranking);
+  renderRadarChart(dimensions);
+  renderScoreTable(ranking, dimensions);
+  renderPersonaMatrix(personas);
+  renderHighlightsGrid(compare.games || []);
+}
+
+async function loadCompare() {
+  const params = new URLSearchParams(window.location.search);
+  const gameIds = params.get('game_ids');
+  const search = params.get('search');
+
+  if (!gameIds && !search) {
+    showError('缺少参数: 需要 game_ids 或 search');
+    return;
+  }
+
+  try {
+    let res;
+    if (search) {
+      const topN = parseInt(params.get('top_n') || '5', 10);
+      res = await fetch('/api/search-analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: search, top_n: topN })
+      });
+    } else {
+      const ids = gameIds.split(',').map(s => s.trim()).filter(Boolean);
+      res = await fetch('/api/compare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ game_ids: ids })
+      });
+    }
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+
+    if (data.report && !data.compare) {
+      sessionStorage.setItem('_report', JSON.stringify(data.report));
+      window.location.href = '/report?game_id=' + encodeURIComponent(data.report.game.game_id) + '&from=search';
+      return;
+    }
+
+    renderAll(data);
+  } catch (e) {
+    showError(e.message);
+  }
+}
+
+loadCompare();
+</script>
+{% endblock %}

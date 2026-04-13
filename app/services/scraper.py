@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import random
 import time
@@ -15,6 +16,27 @@ from app.db.cache import get_cached, set_cached
 from app.models import GameDetail, ReviewItem
 
 logger = logging.getLogger(__name__)
+
+_DEBUG_LOG_PATH = "/mnt/d/project/new_start-075-乐信圣文/vibe coding/.cursor/debug-790d8c.log"
+
+
+def _agent_debug_log(*, run_id: str, hypothesis_id: str, location: str, message: str, data: dict[str, Any]) -> None:
+    # region agent log
+    try:
+        payload = {
+            "sessionId": "790d8c",
+            "runId": run_id,
+            "hypothesisId": hypothesis_id,
+            "location": location,
+            "message": message,
+            "data": data,
+            "timestamp": int(time.time() * 1000),
+        }
+        with open(_DEBUG_LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+    # endregion
 
 _DEFAULT_LANG = "en"
 _DEFAULT_COUNTRY = "us"
@@ -81,6 +103,19 @@ def fetch_game_detail(
     country: str = _DEFAULT_COUNTRY,
 ) -> GameDetail:
     """获取单个游戏的详情，优先使用 24h 缓存。"""
+    _agent_debug_log(
+        run_id="pre-fix",
+        hypothesis_id="H2",
+        location="app/services/scraper.py:fetch_game_detail",
+        message="fetch_game_detail called",
+        data={
+            "game_id_raw": game_id,
+            "game_id_stripped": game_id.strip(),
+            "has_whitespace": any(ch.isspace() for ch in game_id),
+            "lang": lang,
+            "country": country,
+        },
+    )
     cache_key = game_id
     cached = get_cached("game_cache", cache_key)
     if cached is not None:
@@ -88,7 +123,21 @@ def fetch_game_detail(
         return GameDetail(**cached)
 
     _anti_scrape_delay()
-    raw = gp_app(game_id, lang=lang, country=country)
+    try:
+        raw = gp_app(game_id, lang=lang, country=country)
+    except Exception as e:
+        _agent_debug_log(
+            run_id="pre-fix",
+            hypothesis_id="H2",
+            location="app/services/scraper.py:fetch_game_detail",
+            message="gp_app failed",
+            data={
+                "game_id": game_id,
+                "error_type": type(e).__name__,
+                "error": str(e),
+            },
+        )
+        raise
     detail = _parse_detail(raw)
 
     set_cached("game_cache", cache_key, detail.model_dump(mode="json"))

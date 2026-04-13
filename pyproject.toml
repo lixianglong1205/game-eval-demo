@@ -12,3 +12,14 @@ dependencies = [
     "python-dotenv",
     "uvicorn",
 ]
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+    "httpx",
+]
+
+[tool.pytest.ini_options]
+markers = [
+    "integration: 端到端集成测试，调用真实外部服务（Google Play + LLM）",
+]
