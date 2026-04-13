@@ -4,6 +4,7 @@ import json
 import logging
 import random
 import time
+from urllib.error import URLError
 from datetime import datetime, timezone
 from typing import Any
 
@@ -126,6 +127,23 @@ def fetch_game_detail(
     try:
         raw = gp_app(game_id, lang=lang, country=country)
     except Exception as e:
+        if isinstance(e, URLError):
+            _agent_debug_log(
+                run_id="post-fix",
+                hypothesis_id="NET1",
+                location="app/services/scraper.py:fetch_game_detail",
+                message="network error when calling gp_app",
+                data={
+                    "game_id": game_id,
+                    "error_type": type(e).__name__,
+                    "reason_type": type(getattr(e, "reason", None)).__name__,
+                    "reason": str(getattr(e, "reason", "")),
+                    "error": str(e),
+                },
+            )
+            raise RuntimeError(
+                "当前环境网络不可达，无法访问 Google Play（可能需要配置代理或放通网络）。"
+            ) from e
         _agent_debug_log(
             run_id="pre-fix",
             hypothesis_id="H2",
@@ -158,13 +176,33 @@ def fetch_reviews(
         return [ReviewItem(**r) for r in cached]
 
     _anti_scrape_delay()
-    raw_reviews, _continuation = gp_reviews(
-        game_id,
-        lang=lang,
-        country=country,
-        sort=Sort.NEWEST,
-        count=min(count, 500),
-    )
+    try:
+        raw_reviews, _continuation = gp_reviews(
+            game_id,
+            lang=lang,
+            country=country,
+            sort=Sort.NEWEST,
+            count=min(count, 500),
+        )
+    except Exception as e:
+        if isinstance(e, URLError):
+            _agent_debug_log(
+                run_id="post-fix",
+                hypothesis_id="NET1",
+                location="app/services/scraper.py:fetch_reviews",
+                message="network error when calling gp_reviews",
+                data={
+                    "game_id": game_id,
+                    "error_type": type(e).__name__,
+                    "reason_type": type(getattr(e, "reason", None)).__name__,
+                    "reason": str(getattr(e, "reason", "")),
+                    "error": str(e),
+                },
+            )
+            raise RuntimeError(
+                "当前环境网络不可达，无法访问 Google Play（可能需要配置代理或放通网络）。"
+            ) from e
+        raise
 
     items = [_parse_review(r) for r in raw_reviews]
 
@@ -197,7 +235,28 @@ def search_games(
         return cached
 
     _anti_scrape_delay()
-    results = gp_search(query, lang=lang, country=country, n_hits=n_hits)
+    try:
+        results = gp_search(query, lang=lang, country=country, n_hits=n_hits)
+    except Exception as e:
+        if isinstance(e, URLError):
+            _agent_debug_log(
+                run_id="post-fix",
+                hypothesis_id="NET1",
+                location="app/services/scraper.py:search_games",
+                message="network error when calling gp_search",
+                data={
+                    "query": query,
+                    "n_hits": n_hits,
+                    "error_type": type(e).__name__,
+                    "reason_type": type(getattr(e, "reason", None)).__name__,
+                    "reason": str(getattr(e, "reason", "")),
+                    "error": str(e),
+                },
+            )
+            raise RuntimeError(
+                "当前环境网络不可达，无法访问 Google Play（可能需要配置代理或放通网络）。"
+            ) from e
+        raise
 
     entries = [
         {

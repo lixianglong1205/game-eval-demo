@@ -15,15 +15,96 @@
         <a href="/" class="text-lg font-bold text-indigo-600 hover:text-indigo-700 transition-colors">
           🎮 游戏评测系统
         </a>
-        <div class="flex gap-4 text-sm">
+        <div class="flex items-center gap-4 text-sm">
           <a href="/" class="text-gray-600 hover:text-indigo-600 transition-colors">首页</a>
+          <span class="text-gray-200">|</span>
+          {% if current_user %}
+            <div class="flex items-center gap-3">
+              <span class="text-gray-600">
+                {{ current_user.username }}
+              </span>
+              <form method="post" action="/auth/logout">
+                <button type="submit" class="text-gray-600 hover:text-indigo-600 transition-colors">
+                  退出
+                </button>
+              </form>
+            </div>
+          {% else %}
+            <div class="flex items-center gap-3">
+              <a href="/auth/login" class="text-gray-600 hover:text-indigo-600 transition-colors">登录</a>
+              <a href="/auth/register" class="text-gray-600 hover:text-indigo-600 transition-colors">注册</a>
+            </div>
+          {% endif %}
         </div>
       </div>
     </nav>
 
-    <main class="flex-1 max-w-6xl mx-auto px-4 py-8 w-full">
-      {% block content %}{% endblock %}
-    </main>
+    <div class="flex-1 w-full relative">
+      {% if current_user %}
+        <!-- Sidebar toggle button -->
+        <button
+          id="history-toggle"
+          type="button"
+          class="fixed left-2 top-20 z-50 md:hidden inline-flex items-center justify-center w-10 h-10 rounded-full bg-white border border-gray-200 shadow-sm text-gray-700 hover:text-indigo-600 hover:border-indigo-200 transition-colors"
+          aria-controls="history-sidebar"
+          aria-expanded="false"
+          title="查询历史"
+        >
+          ☰
+        </button>
+      {% endif %}
+
+      <div class="h-full flex">
+        {% if current_user %}
+          <!-- Sidebar -->
+          <aside
+            id="history-sidebar"
+            class="fixed md:sticky top-14 left-0 z-40 h-[calc(100vh-3.5rem)] w-[280px] bg-white border-r border-gray-200 transform -translate-x-full md:translate-x-0 transition-transform duration-200 ease-out"
+            aria-label="查询历史侧边栏"
+          >
+            <div class="h-full flex flex-col">
+              <div class="px-4 py-3 border-b border-gray-200 flex items-center justify-between">
+                <div class="font-semibold text-gray-800">查询历史</div>
+                <button
+                  id="history-collapse"
+                  type="button"
+                  class="md:hidden text-gray-600 hover:text-indigo-600 transition-colors"
+                  aria-controls="history-sidebar"
+                  aria-expanded="true"
+                  title="收起"
+                >
+                  ✕
+                </button>
+              </div>
+              <div class="p-4 text-sm text-gray-500 overflow-auto" id="history-scroll">
+                <div id="history-loading" class="bg-gray-50 border border-dashed border-gray-200 rounded-lg p-3">
+                  正在加载历史记录…
+                </div>
+                <div id="history-error" class="hidden bg-red-50 border border-red-200 text-red-700 rounded-lg p-3"></div>
+                <div id="history-empty" class="hidden bg-gray-50 border border-dashed border-gray-200 rounded-lg p-3">
+                  暂无历史记录。
+                </div>
+                <div id="history-list" class="hidden space-y-4"></div>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Mobile overlay -->
+          <div
+            id="history-overlay"
+            class="fixed inset-0 top-14 z-30 bg-black/30 hidden md:hidden"
+            aria-hidden="true"
+          ></div>
+        {% endif %}
+
+        <!-- Content -->
+        <main class="flex-1 w-full">
+          <div class="max-w-6xl mx-auto px-4 py-8 w-full">
+            {% block content %}{% endblock %}
+          </div>
+        </main>
+      </div>
+    </div>
 
     <footer class="border-t border-gray-200 bg-white mt-auto">
       <div class="max-w-6xl mx-auto px-4 py-4 text-center text-xs text-gray-400">
@@ -31,6 +112,44 @@
       </div>
     </footer>
 
+    <div id="context-menu" class="context-menu hidden" role="menu" aria-hidden="true"></div>
+
+    <script src="/static/sidebar.js" defer></script>
+    <script>
+      (function () {
+        const sidebar = document.getElementById('history-sidebar');
+        const toggle = document.getElementById('history-toggle');
+        const collapse = document.getElementById('history-collapse');
+        const overlay = document.getElementById('history-overlay');
+        if (!sidebar || !toggle || !overlay || !collapse) return;
+
+        function openSidebar() {
+          sidebar.classList.remove('-translate-x-full');
+          overlay.classList.remove('hidden');
+          toggle.setAttribute('aria-expanded', 'true');
+          collapse.setAttribute('aria-expanded', 'true');
+        }
+
+        function closeSidebar() {
+          sidebar.classList.add('-translate-x-full');
+          overlay.classList.add('hidden');
+          toggle.setAttribute('aria-expanded', 'false');
+          collapse.setAttribute('aria-expanded', 'false');
+        }
+
+        toggle.addEventListener('click', () => {
+          const isOpen = !sidebar.classList.contains('-translate-x-full');
+          if (isOpen) closeSidebar();
+          else openSidebar();
+        });
+
+        collapse.addEventListener('click', closeSidebar);
+        overlay.addEventListener('click', closeSidebar);
+        window.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') closeSidebar();
+        });
+      })();
+    </script>
     {% block scripts %}{% endblock %}
   </body>
 </html>

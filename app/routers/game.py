@@ -6,9 +6,11 @@ import re
 import time
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app.auth import require_user_id
+from app.db.database import get_connection
 from app.models import AnalyzeRequest, CompareReport, GameReport
 from app.services.report import (
     build_compare_report,
@@ -68,8 +70,81 @@ class SearchAnalyzeRequest(BaseModel):
     top_n: int = Field(default=5, ge=2, le=10, description="分析 Top N 款游戏")
 
 
+def _save_query_history_best_effort(
+    *,
+    user_id: int,
+    name: str,
+    query_type: str,
+    query_params: dict[str, Any],
+    result_data: dict[str, Any] | None,
+) -> None:
+    try:
+        conn = get_connection()
+        try:
+            # 对单游戏分析做去重：同一用户同一 game_id 不重复新增历史，只更新最近一条
+            existing_id: int | None = None
+            if query_type == "single":
+                gid = query_params.get("game_id")
+                if isinstance(gid, str) and gid:
+                    rows = conn.execute(
+                        """
+                        SELECT id, query_params
+                        FROM query_history
+                        WHERE user_id = ? AND query_type = 'single'
+                        ORDER BY updated_at DESC, created_at DESC
+                        LIMIT 50
+                        """,
+                        (user_id,),
+                    ).fetchall()
+                    for r in rows:
+                        try:
+                            qp = json.loads(r["query_params"])
+                        except Exception:
+                            continue
+                        if isinstance(qp, dict) and qp.get("game_id") == gid:
+                            existing_id = int(r["id"])
+                            break
+
+            if existing_id is not None:
+                conn.execute(
+                    """
+                    UPDATE query_history
+                    SET name = ?, query_params = ?, result_data = ?, updated_at = strftime('%s','now')
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        name,
+                        json.dumps(query_params, ensure_ascii=False),
+                        json.dumps(result_data, ensure_ascii=False) if result_data is not None else None,
+                        existing_id,
+                        user_id,
+                    ),
+                )
+                conn.commit()
+                return
+
+            conn.execute(
+                """
+                INSERT INTO query_history (user_id, name, query_type, query_params, result_data)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    name,
+                    query_type,
+                    json.dumps(query_params, ensure_ascii=False),
+                    json.dumps(result_data, ensure_ascii=False) if result_data is not None else None,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        logger.exception("保存查询历史失败（将忽略，不影响本次响应）")
+
+
 @router.post("/analyze")
-async def analyze_game(payload: AnalyzeRequest) -> dict[str, Any]:
+async def analyze_game(payload: AnalyzeRequest, request: Request, user_id: int = Depends(require_user_id)) -> dict[str, Any]:
     """模式 I: 分析单个游戏，返回完整报告。"""
     _agent_debug_log(
         run_id="pre-fix",
@@ -124,11 +199,21 @@ async def analyze_game(payload: AnalyzeRequest) -> dict[str, Any]:
         logger.exception("评估失败: %s", resolved_game_id)
         raise HTTPException(status_code=500, detail=f"评估失败: {e}") from e
 
-    return report.model_dump(mode="json")
+    response = report.model_dump(mode="json")
+    skip_history = request.headers.get("x-skip-history") == "1"
+    if not skip_history:
+        _save_query_history_best_effort(
+            user_id=user_id,
+            name=f"单游戏分析: {resolved_game_id}",
+            query_type="single",
+            query_params={"game_id": resolved_game_id},
+            result_data=response,
+        )
+    return response
 
 
 @router.post("/compare")
-async def compare_games(payload: CompareRequest) -> dict[str, Any]:
+async def compare_games(payload: CompareRequest, user_id: int = Depends(require_user_id)) -> dict[str, Any]:
     """模式 II: 对比多个指定游戏。"""
     reports: list[GameReport] = []
     for gid in payload.game_ids:
@@ -144,16 +229,24 @@ async def compare_games(payload: CompareRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="成功分析的游戏不足 2 款，无法对比")
 
     compare = build_compare_report(reports)
-    return {
+    response = {
         "compare": compare.model_dump(mode="json"),
         "ranking": get_ranking_data(reports),
         "dimensions": get_dimension_comparison(reports),
         "personas": get_persona_comparison(reports),
     }
+    _save_query_history_best_effort(
+        user_id=user_id,
+        name="对比分析: " + ", ".join(payload.game_ids[:3]) + ("..." if len(payload.game_ids) > 3 else ""),
+        query_type="compare",
+        query_params={"game_ids": payload.game_ids},
+        result_data=response,
+    )
+    return response
 
 
 @router.post("/search-analyze")
-async def search_and_analyze(payload: SearchAnalyzeRequest) -> dict[str, Any]:
+async def search_and_analyze(payload: SearchAnalyzeRequest, user_id: int = Depends(require_user_id)) -> dict[str, Any]:
     """模式 III: 按关键词搜索 Top N 游戏并对比分析。"""
     try:
         search_results = search_games(payload.query, n_hits=payload.top_n)
@@ -181,20 +274,40 @@ async def search_and_analyze(payload: SearchAnalyzeRequest) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail="所有游戏分析均失败")
 
     if len(reports) == 1:
-        return {"report": reports[0].model_dump(mode="json")}
+        response = {"report": reports[0].model_dump(mode="json")}
+        _save_query_history_best_effort(
+            user_id=user_id,
+            name=f"搜索分析(单个): {payload.query}",
+            query_type="search",
+            query_params={"query": payload.query, "top_n": payload.top_n, "game_ids": [reports[0].game.game_id]},
+            result_data=response,
+        )
+        return response
 
     compare = build_compare_report(reports)
-    return {
+    response = {
         "search_query": payload.query,
         "compare": compare.model_dump(mode="json"),
         "ranking": get_ranking_data(reports),
         "dimensions": get_dimension_comparison(reports),
         "personas": get_persona_comparison(reports),
     }
+    _save_query_history_best_effort(
+        user_id=user_id,
+        name=f"搜索分析: {payload.query}",
+        query_type="search",
+        query_params={
+            "query": payload.query,
+            "top_n": payload.top_n,
+            "game_ids": [r.game.game_id for r in reports],
+        },
+        result_data=response,
+    )
+    return response
 
 
 @router.get("/search")
-async def search(q: str, n: int = 10) -> list[dict[str, Any]]:
+async def search(q: str, n: int = 10, _user_id: int = Depends(require_user_id)) -> list[dict[str, Any]]:
     """搜索游戏列表（不进行评估，仅返回基础信息）。"""
     try:
         return search_games(q, n_hits=n)
